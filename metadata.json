@@ -1,0 +1,6 @@
+{
+  "name": "Cipherline",
+  "description": "Real-time end-to-end encrypted chat with group channels, voice messages, and encrypted file sharing.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

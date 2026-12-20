@@ -1,0 +1,429 @@
+{
+  "entities": {
+    "UserDirectoryProfile": {
+      "title": "UserDirectoryProfile",
+      "description": "Publicly discoverable identity and ECDH P-256 public key for encrypted channel key agreement. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "publicKeyJwk": {
+          "type": "object",
+          "description": "ECDH P-256 public key in JWK format (kty, crv, x, y)."
+        },
+        "keyFingerprint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "discoverable": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "publicKeyJwk", "keyFingerprint", "discoverable", "updatedAt"]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Owner-only private account data containing user email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "UserKeyBackup": {
+      "title": "UserKeyBackup",
+      "description": "Zero-knowledge passphrase-encrypted backup of the user's ECDH P-256 private key.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "wrappedPrivateKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "salt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "iv": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "iterations": {
+          "type": "number"
+        },
+        "keyFingerprint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "wrappedPrivateKey", "salt", "iv", "iterations", "keyFingerprint", "updatedAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "End-to-end encrypted group channel or direct message metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["group", "direct"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberCount": {
+          "type": "number"
+        },
+        "keyVersion": {
+          "type": "number"
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastMessageLabel": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "description", "kind", "createdBy", "memberCount", "keyVersion", "createdAt", "updatedAt"]
+    },
+    "ChannelMember": {
+      "title": "ChannelMember",
+      "description": "Membership record holding the channel AES-256-GCM key wrapped for this member's ECDH P-256 public key.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "member"]
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "publicKeyJwk": {
+          "type": "object"
+        },
+        "keyFingerprint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "wrappedChannelKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "wrapIv": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "wrappedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "wrappedByPublicKeyJwk": {
+          "type": "object"
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "displayName", "publicKeyJwk", "keyFingerprint", "wrappedChannelKey", "wrapIv", "wrappedByUid", "wrappedByPublicKeyJwk", "joinedAt"]
+    },
+    "UserChannelRef": {
+      "title": "UserChannelRef",
+      "description": "Per-user channel index document enabling scoped real-time sidebar listings without unbounded member arrays.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["group", "direct"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "member"]
+        },
+        "peerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "peerPhotoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastMessageLabel": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "channelId", "name", "kind", "role", "joinedAt", "updatedAt"]
+    },
+    "EncryptedMessage": {
+      "title": "EncryptedMessage",
+      "description": "Ciphertext-only message stored in Firestore. All text, file names, MIME types, and voice waveform metadata are encrypted inside ciphertext.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "file", "voice", "system"]
+        },
+        "ciphertext": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "iv": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "keyVersion": {
+          "type": "number"
+        },
+        "replyToId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "editedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "channelId", "senderId", "senderName", "type", "ciphertext", "iv", "keyVersion", "createdAt"]
+    },
+    "ChannelInvite": {
+      "title": "ChannelInvite",
+      "description": "SHA-256-addressed encrypted channel invite holding the channel key wrapped with an out-of-band link fragment secret.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "wrappedChannelKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "wrapIv": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "revoked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "channelId", "channelName", "wrappedChannelKey", "wrapIv", "createdBy", "revoked", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryProfile" },
+      "description": "Public directory profile containing display name, photoURL, and ECDH P-256 public key."
+    },
+    "/users/{userId}/private/account": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Owner-only PII record containing email."
+    },
+    "/users/{userId}/private/keyBackup": {
+      "schema": { "$ref": "#/entities/UserKeyBackup" },
+      "description": "Owner-only encrypted backup of the user's ECDH private key."
+    },
+    "/users/{userId}/channelRefs/{channelId}": {
+      "schema": { "$ref": "#/entities/UserChannelRef" },
+      "description": "Per-user channel index for sidebar listing."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Group channel or direct message metadata."
+    },
+    "/channels/{channelId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ChannelMember" },
+      "description": "Channel member list with per-member ECDH-wrapped channel keys."
+    },
+    "/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EncryptedMessage" },
+      "description": "End-to-end encrypted message stream."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/ChannelInvite" },
+      "description": "SHA-256-indexed encrypted channel invite records."
+    }
+  }
+}

@@ -1,0 +1,358 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp;
+    }
+
+    function isValidPublicJwk(jwk) {
+      return jwk is map
+        && jwk.keys().hasAll(['kty', 'crv', 'x', 'y'])
+        && jwk.keys().hasOnly(['kty', 'crv', 'x', 'y'])
+        && jwk.kty == 'EC'
+        && jwk.crv == 'P-256'
+        && jwk.x is string && jwk.x.size() >= 30 && jwk.x.size() <= 128
+        && jwk.y is string && jwk.y.size() >= 30 && jwk.y.size() <= 128;
+    }
+
+    function isAllowedPreviewLabel(label) {
+      return label in [
+        'Encrypted message',
+        'Encrypted file',
+        'Encrypted voice note',
+        'Channel created',
+        'Member joined'
+      ];
+    }
+
+    function isChannelMember(channelId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/channels/$(channelId)/members/$(request.auth.uid));
+    }
+
+    function isChannelAdmin(channelId) {
+      return isChannelMember(channelId)
+        && get(/databases/$(database)/documents/channels/$(channelId)/members/$(request.auth.uid)).data.role in ['owner', 'admin'];
+    }
+
+    // --- Validation blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'publicKeyJwk', 'keyFingerprint', 'discoverable', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'publicKeyJwk', 'keyFingerprint', 'discoverable', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidPublicJwk(data.publicKeyJwk)
+        && data.keyFingerprint is string && data.keyFingerprint.size() >= 1 && data.keyFingerprint.size() <= 128
+        && data.discoverable is bool
+        && isValidTimestamp(data.updatedAt) && data.updatedAt == request.time;
+    }
+
+    function isValidPrivateAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt) && data.updatedAt == request.time;
+    }
+
+    function isValidKeyBackup(data, userId) {
+      return data.keys().hasAll(['uid', 'wrappedPrivateKey', 'salt', 'iv', 'iterations', 'keyFingerprint', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'wrappedPrivateKey', 'salt', 'iv', 'iterations', 'keyFingerprint', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.wrappedPrivateKey is string && data.wrappedPrivateKey.size() >= 16 && data.wrappedPrivateKey.size() <= 4096
+        && data.salt is string && data.salt.size() >= 8 && data.salt.size() <= 128
+        && data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 64
+        && data.iterations is int && data.iterations >= 100000 && data.iterations <= 1000000
+        && data.keyFingerprint is string && data.keyFingerprint.size() >= 1 && data.keyFingerprint.size() <= 128
+        && isValidTimestamp(data.updatedAt) && data.updatedAt == request.time;
+    }
+
+    function isValidChannel(data, channelId) {
+      return data.keys().hasAll(['id', 'name', 'description', 'kind', 'createdBy', 'memberCount', 'keyVersion', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'kind', 'createdBy', 'memberCount', 'keyVersion', 'lastMessageAt', 'lastMessageLabel', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == channelId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 240
+        && data.kind in ['group', 'direct']
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 500
+        && data.keyVersion is int && data.keyVersion >= 1 && data.keyVersion <= 1000
+        && (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt))
+        && (!('lastMessageLabel' in data) || isAllowedPreviewLabel(data.lastMessageLabel))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt) && data.updatedAt == request.time;
+    }
+
+    function isValidChannelMember(data, memberId) {
+      return data.keys().hasAll(['uid', 'role', 'displayName', 'publicKeyJwk', 'keyFingerprint', 'wrappedChannelKey', 'wrapIv', 'wrappedByUid', 'wrappedByPublicKeyJwk', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'displayName', 'photoURL', 'publicKeyJwk', 'keyFingerprint', 'wrappedChannelKey', 'wrapIv', 'wrappedByUid', 'wrappedByPublicKeyJwk', 'inviteId', 'joinedAt'])
+        && data.uid is string && data.uid == memberId && isValidId(data.uid)
+        && data.role in ['owner', 'admin', 'member']
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidPublicJwk(data.publicKeyJwk)
+        && data.keyFingerprint is string && data.keyFingerprint.size() >= 1 && data.keyFingerprint.size() <= 128
+        && data.wrappedChannelKey is string && data.wrappedChannelKey.size() >= 16 && data.wrappedChannelKey.size() <= 512
+        && data.wrapIv is string && data.wrapIv.size() >= 8 && data.wrapIv.size() <= 64
+        && data.wrappedByUid is string && isValidId(data.wrappedByUid)
+        && isValidPublicJwk(data.wrappedByPublicKeyJwk)
+        && (!('inviteId' in data) || (data.inviteId is string && isValidId(data.inviteId)))
+        && isValidTimestamp(data.joinedAt);
+    }
+
+    function isValidChannelRef(data, userId, channelId) {
+      return data.keys().hasAll(['userId', 'channelId', 'name', 'kind', 'role', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'channelId', 'name', 'kind', 'role', 'peerUid', 'peerPhotoURL', 'lastMessageLabel', 'lastMessageAt', 'joinedAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.channelId is string && data.channelId == channelId && isValidId(data.channelId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.kind in ['group', 'direct']
+        && data.role in ['owner', 'admin', 'member']
+        && (!('peerUid' in data) || (data.peerUid is string && data.peerUid.size() <= 128))
+        && (!('peerPhotoURL' in data) || (data.peerPhotoURL is string && data.peerPhotoURL.size() <= 500))
+        && (!('lastMessageLabel' in data) || isAllowedPreviewLabel(data.lastMessageLabel))
+        && (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt))
+        && isValidTimestamp(data.joinedAt)
+        && isValidTimestamp(data.updatedAt) && data.updatedAt == request.time;
+    }
+
+    function isValidMessage(data, channelId, messageId) {
+      return data.keys().hasAll(['id', 'channelId', 'senderId', 'senderName', 'type', 'ciphertext', 'iv', 'keyVersion', 'createdAt'])
+        && data.keys().hasOnly(['id', 'channelId', 'senderId', 'senderName', 'type', 'ciphertext', 'iv', 'keyVersion', 'replyToId', 'createdAt', 'editedAt'])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.channelId is string && data.channelId == channelId && isValidId(data.channelId)
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.type in ['text', 'file', 'voice', 'system']
+        && data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 16000
+        && data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 64
+        && data.keyVersion is int && data.keyVersion >= 1 && data.keyVersion <= 1000
+        && (!('replyToId' in data) || (data.replyToId is string && isValidId(data.replyToId)))
+        && isValidTimestamp(data.createdAt)
+        && (!('editedAt' in data) || isValidTimestamp(data.editedAt));
+    }
+
+    function isValidInvite(data, inviteId) {
+      return data.keys().hasAll(['id', 'channelId', 'channelName', 'wrappedChannelKey', 'wrapIv', 'createdBy', 'revoked', 'createdAt'])
+        && data.keys().hasOnly(['id', 'channelId', 'channelName', 'wrappedChannelKey', 'wrapIv', 'createdBy', 'revoked', 'createdAt'])
+        && data.id is string && data.id == inviteId && data.id.size() >= 32 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.channelId is string && isValidId(data.channelId)
+        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 80
+        && data.wrappedChannelKey is string && data.wrappedChannelKey.size() >= 16 && data.wrappedChannelKey.size() <= 512
+        && data.wrapIv is string && data.wrapIv.size() >= 8 && data.wrapIv.size() <= 64
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.revoked is bool
+        && isValidTimestamp(data.createdAt);
+    }
+
+    // --- Public Directory (Zero PII: display name + ECDH public key only) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.discoverable == true;
+      allow create: if isVerified() && isValidId(userId) && isValidUserProfile(incoming(), userId);
+      allow update: if isVerified() && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && request.auth.uid == userId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'publicKeyJwk', 'keyFingerprint', 'discoverable', 'updatedAt'])
+        && incoming().uid == existing().uid;
+      allow delete: if false;
+
+      // Owner-only private account data (email) and encrypted key backup
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && docId in ['account', 'keyBackup'];
+        allow list: if false;
+        allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId && (
+          (docId == 'account' && isValidPrivateAccount(incoming(), userId) && incoming().createdAt == request.time) ||
+          (docId == 'keyBackup' && isValidKeyBackup(incoming(), userId))
+        );
+        allow update: if isVerified() && isValidId(userId) && request.auth.uid == userId && (
+          (docId == 'account'
+            && isValidPrivateAccount(incoming(), userId)
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])) ||
+          (docId == 'keyBackup'
+            && isValidKeyBackup(incoming(), userId)
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['wrappedPrivateKey', 'salt', 'iv', 'iterations', 'keyFingerprint', 'updatedAt']))
+        );
+        allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId && docId == 'keyBackup';
+      }
+
+      // Per-user channel references for scoped sidebar sync
+      match /channelRefs/{channelId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(channelId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && resource.data.userId == request.auth.uid && userId == request.auth.uid;
+        allow create: if isVerified() && isValidId(userId) && isValidId(channelId)
+          && isValidChannelRef(incoming(), userId, channelId)
+          && incoming().joinedAt == request.time
+          && (
+            request.auth.uid == userId
+            || getAfter(/databases/$(database)/documents/channels/$(channelId)).data.createdBy == request.auth.uid
+            || isChannelAdmin(channelId)
+          );
+        allow update: if isVerified() && isValidId(userId) && isValidId(channelId)
+          && isValidChannelRef(incoming(), userId, channelId)
+          && incoming().userId == existing().userId
+          && incoming().channelId == existing().channelId
+          && incoming().kind == existing().kind
+          && incoming().joinedAt == existing().joinedAt
+          && (
+            (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'lastMessageLabel', 'lastMessageAt', 'updatedAt']))
+            || (isChannelMember(channelId) && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageLabel', 'lastMessageAt', 'updatedAt']))
+          );
+        allow delete: if isVerified() && isValidId(userId) && isValidId(channelId) && (
+          request.auth.uid == userId || isChannelAdmin(channelId)
+        );
+      }
+    }
+
+    // --- Encrypted Channels ---
+    match /channels/{channelId} {
+      allow get: if isSignedIn() && isValidId(channelId) && isChannelMember(channelId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(channelId)
+        && isValidChannel(incoming(), channelId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/channels/$(channelId)/members/$(request.auth.uid));
+      allow update: if isVerified() && isValidId(channelId)
+        && isValidChannel(incoming(), channelId)
+        && incoming().id == existing().id
+        && incoming().kind == existing().kind
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isChannelAdmin(channelId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'memberCount', 'updatedAt']))
+          || (isChannelMember(channelId) && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageAt', 'lastMessageLabel', 'updatedAt']))
+          || (!isChannelMember(channelId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+              && incoming().memberCount == existing().memberCount + 1
+              && existsAfter(/databases/$(database)/documents/channels/$(channelId)/members/$(request.auth.uid)))
+        );
+      allow delete: if isVerified() && isValidId(channelId) && isChannelMember(channelId)
+        && get(/databases/$(database)/documents/channels/$(channelId)/members/$(request.auth.uid)).data.role == 'owner';
+
+      // Channel Membership & Wrapped Channel Keys
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(channelId) && isValidId(memberId) && isChannelMember(channelId);
+        allow list: if isSignedIn() && isValidId(channelId) && isChannelMember(channelId);
+        allow create: if isVerified() && isValidId(channelId) && isValidId(memberId)
+          && isValidChannelMember(incoming(), memberId)
+          && incoming().joinedAt == request.time
+          && (
+            (memberId == request.auth.uid
+              && incoming().role == 'owner'
+              && getAfter(/databases/$(database)/documents/channels/$(channelId)).data.createdBy == request.auth.uid)
+            || (incoming().role == 'member'
+              && incoming().wrappedByUid == request.auth.uid
+              && getAfter(/databases/$(database)/documents/channels/$(channelId)).data.createdBy == request.auth.uid)
+            || (incoming().role == 'member'
+              && incoming().wrappedByUid == request.auth.uid
+              && isChannelAdmin(channelId))
+            || (memberId == request.auth.uid
+              && incoming().role == 'member'
+              && 'inviteId' in incoming()
+              && incoming().wrappedByUid == request.auth.uid
+              && exists(/databases/$(database)/documents/invites/$(incoming().inviteId))
+              && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.channelId == channelId
+              && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.revoked == false)
+          );
+        allow update: if isVerified() && isValidId(channelId) && isValidId(memberId)
+          && isValidChannelMember(incoming(), memberId)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && (
+            (memberId == request.auth.uid && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'publicKeyJwk', 'keyFingerprint', 'wrappedChannelKey', 'wrapIv', 'wrappedByUid', 'wrappedByPublicKeyJwk']))
+            || (isChannelAdmin(channelId) && existing().role != 'owner' && incoming().role in ['admin', 'member']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role']))
+          );
+        allow delete: if isVerified() && isValidId(channelId) && isValidId(memberId) && (
+          memberId == request.auth.uid || isChannelAdmin(channelId)
+        );
+      }
+
+      // End-to-End Encrypted Messages
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(channelId) && isValidId(messageId) && isChannelMember(channelId);
+        allow list: if isSignedIn() && isValidId(channelId) && isChannelMember(channelId);
+        allow create: if isVerified() && isValidId(channelId) && isValidId(messageId)
+          && isValidMessage(incoming(), channelId, messageId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && isChannelMember(channelId);
+        allow update: if isVerified() && isValidId(channelId) && isValidId(messageId)
+          && isValidMessage(incoming(), channelId, messageId)
+          && existing().senderId == request.auth.uid
+          && incoming().senderId == existing().senderId
+          && incoming().channelId == existing().channelId
+          && incoming().id == existing().id
+          && incoming().type == existing().type
+          && incoming().createdAt == existing().createdAt
+          && incoming().editedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['ciphertext', 'iv', 'editedAt'])
+          && isChannelMember(channelId);
+        allow delete: if isVerified() && isValidId(channelId) && isValidId(messageId) && (
+          existing().senderId == request.auth.uid || isChannelAdmin(channelId)
+        );
+      }
+    }
+
+    // --- SHA-256-Addressed Encrypted Channel Invites ---
+    match /invites/{inviteId} {
+      allow get: if isVerified() && isValidId(inviteId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(inviteId)
+        && isValidInvite(incoming(), inviteId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().revoked == false
+        && incoming().createdAt == request.time
+        && isChannelAdmin(incoming().channelId);
+      allow update: if isVerified() && isValidId(inviteId)
+        && isValidInvite(incoming(), inviteId)
+        && incoming().id == existing().id
+        && incoming().channelId == existing().channelId
+        && incoming().channelName == existing().channelName
+        && incoming().wrappedChannelKey == existing().wrappedChannelKey
+        && incoming().wrapIv == existing().wrapIv
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().revoked == true
+        && incoming().diff(existing()).affectedKeys().hasOnly(['revoked'])
+        && (existing().createdBy == request.auth.uid || isChannelAdmin(existing().channelId));
+      allow delete: if isVerified() && isValidId(inviteId) && (
+        existing().createdBy == request.auth.uid || isChannelAdmin(existing().channelId)
+      );
+    }
+  }
+}
